@@ -1,0 +1,37 @@
+# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
+# 盲道分割（SegFormer）训练配置，用法同 det.yaml：--opt key=value 覆盖任意项。
+
+# ── 数据与模型 ────────────────────────────────────────────────────────────────
+tp_dir: TP-Dataset # TP-Dataset 根目录（含 JPEGImages / GroundTruth / Index）
+segformer: nvidia/mit-b1 # nvidia/mit-b0 也可以
+size: 512 # 训练与验证的输入边长
+num_classes: 2
+
+# ── 训练 ─────────────────────────────────────────────────────────────────────
+epochs: 40
+batch: 8
+workers: 4
+seed: 42
+amp: true
+freeze_epochs: 0 # 前 N 轮只训解码头
+
+optimizer: AdamW # AdamW / Adam / SGD
+lr: 6.0e-5
+weight_decay: 0.01
+poly_power: 0.9 # 多项式衰减指数
+grad_clip: 0.0 # >0 时启用梯度裁剪
+
+# ── 损失 ─────────────────────────────────────────────────────────────────────
+ce_weight: 1.0
+dice_weight: 1.0
+
+# ── 数据增广 ──────────────────────────────────────────────────────────────────
+aug_flip: 0.5 # 水平翻转概率
+aug_color: 0.2 # 亮度扰动概率
+aug_color_scale: 0.1 # 扰动幅度 ±
+
+# ── 输出与验证 ────────────────────────────────────────────────────────────────
+out: runs/seg
+val_batch: 8
+save_period: -1 # >0 时每 N 轮存一次中间权重
+log_every: 20 # 每 N 个 iteration 打印一次

@@ -1,0 +1,11 @@
+# 云上数据放在别处时，用 --data-path 覆盖 path 即可
+path: ../../datasets/mrdd
+train: images/train
+val: images/val
+test: images/test
+nc: 4
+names:
+  0: Pothole
+  1: Abscission
+  2: Crack
+  3: Undulation
