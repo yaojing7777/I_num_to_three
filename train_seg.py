@@ -22,11 +22,13 @@ import yaml
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 
+from tests import test_cli
+
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CFG = ROOT / "ultralytics" / "cfg" / "sidewalk" / "seg.yaml"
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
-
+# test_cli
 
 class TPDataset(Dataset):
     """TP-Dataset loader; Index/{split}.txt lines look like 'Part02/0416'."""
