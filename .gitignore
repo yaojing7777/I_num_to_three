@@ -1,0 +1,72 @@
+# ─────────────────────────────────────────────────────────────
+# 数据集：只忽略图像/掩码本体，保留 yaml 与划分索引
+# 说明：忽略目录时必须逐个写，不要用 datasets/*，否则 !datasets/*.yaml 无法生效
+# ─────────────────────────────────────────────────────────────
+datasets/MRDD/
+datasets/TP-Dataset/JPEGImages/
+datasets/TP-Dataset/GroundTruth/
+datasets/TP-Dataset/SegmentationClassPNG/
+
+# 允许入库：datasets/mrdd.yaml、datasets/TP-Dataset/Index/*.txt（几千字节的划分文件）
+
+# ─────────────────────────────────────────────────────────────
+# 训练产物与权重
+# ─────────────────────────────────────────────────────────────
+runs/
+weights/
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.torchscript
+*.mlpackage
+*.tflite
+*.paddle
+*.h5
+
+# ─────────────────────────────────────────────────────────────
+# Python / 打包
+# ─────────────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-version
+
+# ─────────────────────────────────────────────────────────────
+# IDE / 系统 / 缓存
+# ─────────────────────────────────────────────────────────────
+.idea/
+.vscode/
+.cursor/
+.DS_Store
+Thumbs.db
+desktop.ini
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# ─────────────────────────────────────────────────────────────
+# 日志与实验记录（需要留档就用 git tag / release 附产物）
+# ─────────────────────────────────────────────────────────────
+*.log
+wandb/
+lightning_logs/
+tb_runs/
+profiler_out/
+
+# 大文件兜底：单文件超过 50 MB 不进 git（建议改用 Git LFS）
+*.zip
+*.tar
+*.tar.gz
+*.7z
