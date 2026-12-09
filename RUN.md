@@ -85,11 +85,12 @@ python train_det.py --opt model=yolo11s-sw-full.yaml --opt name=p7_sampler --dat
 配置在 `ultralytics/cfg/sidewalk/seg.yaml`，同样用 `--opt` 覆盖。
 
 ```bash
-python train_seg.py --opt tp_dir=/root/autodl-tmp/TP-Dataset --opt epochs=40 --opt batch=8
-python train_seg.py --opt segformer=nvidia/mit-b0 --opt lr=1e-4 --opt dice_weight=2.0
+python train_seg.py --tp-dir /root/autodl-tmp/TP-Dataset --epochs 40 --batch 8 --name seg512
+python train_seg.py --size 768 --batch 8 --name seg768
+python train_seg.py --segformer nvidia/mit-b0 --batch 16 --name seg_b0
 ```
 
-产物 `runs/seg/best.pth` 与 `best_metrics.json`。
+产物在 `runs/seg/<name>/`：`best.pth`、`best_metrics.json`、`config.json`。每次实验用不同 `--name`，不要共用目录。
 
 ## 推理
 

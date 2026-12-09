@@ -87,9 +87,17 @@ def main() -> None:
     print(f"[model] {src} | 参数 {sum(p.numel() for p in model.model.parameters()):,}")
 
     pre = cfg.get("pretrained")
+    if pre and not Path(pre).exists():
+        print(f"[init] 本地没有 {pre}，尝试自动下载…")
+        try:
+            YOLO(pre)                       # 触发 Ultralytics 的权重下载
+        except Exception as e:
+            print(f"[warn] 下载失败：{e}")
     if pre and Path(pre).exists():
         model.load(pre)
         print(f"[init] 加载预训练 {pre}")
+    elif pre:
+        print(f"[warn] 未加载预训练权重，本次从随机初始化训练 —— 结果会明显偏低，请先下载 {pre}")
 
     if cfg.get("slide") or cfg.get("nwd"):
         enable_sidewalk_loss(model.model, use_nwd=bool(cfg.get("nwd")),

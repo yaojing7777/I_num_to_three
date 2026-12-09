@@ -31,7 +31,8 @@ aug_color: 0.2 # 亮度扰动概率
 aug_color_scale: 0.1 # 扰动幅度 ±
 
 # ── 输出与验证 ────────────────────────────────────────────────────────────────
-out: runs/seg
+project: runs/seg # 输出根目录
+name: exp # 本次实验名，结果落在 <project>/<name>/
 val_batch: 8
 save_period: -1 # >0 时每 N 轮存一次中间权重
 log_every: 20 # 每 N 个 iteration 打印一次

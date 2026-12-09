@@ -141,8 +141,11 @@ def main() -> None:
     torch.manual_seed(int(cfg["seed"]))
     dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     root = Path(cfg["tp_dir"])
-    outdir = Path(cfg["out"])
+    outdir = Path(cfg["project"]) / str(cfg["name"])
+    if not outdir.is_absolute():
+        outdir = ROOT / outdir
     outdir.mkdir(parents=True, exist_ok=True)
+    print(f"输出目录 {outdir}")
 
     model = SegformerForSemanticSegmentation.from_pretrained(
         cfg["segformer"], num_labels=int(cfg["num_classes"]), ignore_mismatched_sizes=True
