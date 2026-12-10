@@ -2,7 +2,8 @@
 # 盲道分割（SegFormer）训练配置，用法同 det.yaml：--opt key=value 覆盖任意项。
 
 # ── 数据与模型 ────────────────────────────────────────────────────────────────
-tp_dir: TP-Dataset # TP-Dataset 根目录（含 JPEGImages / GroundTruth / Index）
+tp_dir: D:\Operation_Files\Workspace\Composite_Project\pavement_system\I_num_to_three\datasets\TP-Dataset # TP-Dataset 根目录（含 JPEGImages / GroundTruth / Index）
+index_dir: Index # 划分文件目录（相对 tp_dir）；Index 为原始帧级划分，Index/seg 为段级划分
 segformer: nvidia/mit-b1 # nvidia/mit-b0 也可以
 size: 512 # 训练与验证的输入边长
 num_classes: 2
@@ -29,6 +30,17 @@ dice_weight: 1.0
 aug_flip: 0.5 # 水平翻转概率
 aug_color: 0.2 # 亮度扰动概率
 aug_color_scale: 0.1 # 扰动幅度 ±
+
+# ── Patch 级难例采样（对应开题报告 3.3 节） ────────────────────────────────────
+crop: false # true 时改为裁剪训练：短边缩到 size 后按 patch 网格切窗（与整图 resize 同尺度）
+patch_sampler: false # true 时启用 patch 级难例采样（隐含 crop: true）
+patch_size: 128 # 采样单元边长，必须整除 size
+samples_per_epoch: 2000 # 每轮采样的 patch 数（训练步数 = 该值 / batch）
+alpha: 0.9 # patch 损失 EMA 平滑因子
+beta_start: 0.3 # 类别频率项与难度项的初始配比
+beta_end: 0.7 # 训练结束时的配比，线性升温
+bg_patch_weight: 0.05 # 纯背景 patch 的相对采样权重
+patch_cap: 3.0 # 连续被选中超过该次数后降权，避免只刷少数难样本
 
 # ── 输出与验证 ────────────────────────────────────────────────────────────────
 out: runs/seg

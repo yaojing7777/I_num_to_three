@@ -82,7 +82,24 @@ pip install transformers timm
 
 - **MRDD**：2,873 张砖砌路面，按近重复簇分组划分 7:2:1 → 2,011 / 575 / 287。
   两个视角（手机、无人机）在每个子集里比例一致，避免跨视角泄漏。
-- **TP-Dataset**：1,386 张盲道图与二值掩码，7:2:1 → 970 / 277 / 139。
+- **TP-Dataset**：1,391 张盲道图与二值掩码，9 段视频（Part01–Part09），其中 `Part06/1291` 缺图缺掩码，有效 1,390。
+
+**两套划分**（`--opt index_dir=...` 切换）：
+
+| 划分 | 目录 | train / val / test | 说明 |
+|---|---|---|---|
+| 帧级（原始） | `Index` | 824 / 281 / 286 | 随机划分；val 有 95.7%、test 88.5% 的帧与训练帧相距 ≤2 帧，存在邻帧泄漏 |
+| 段级 | `Index/seg` | 764 / 226 / 209 | 按连续时间段划分，跨 split 最近间隔 13 帧，零重叠；保留 1,199 / 1,391 帧（86.2%），只在归属交界的 guard 处丢弃 |
+
+段级划分由 `tools/make_seg_split.py` 生成（block 40 帧 + guard 12 帧，4:1:1 沿时间轴轮转，同归属的相邻块合并回收中间空档，帧数 <60 的 Part 整体进 train）：
+
+```bash
+python tools/make_seg_split.py --root datasets/TP-Dataset --out-dir Index/seg --dry-run  # 先看分配表
+python tools/make_seg_split.py --root datasets/TP-Dataset --out-dir Index/seg
+python tools/make_seg_split.py --layout thirds --dry-run   # 另一种布局：保留 91.4%，但 val/test 固定在每段尾部
+```
+
+代价是 train 比帧级划分少 60 帧（−7.3%），换来的是指标可比：论文里的精度应在 `Index/seg` 上报告，`Index` 的结果只能作为与早期实验的对照。
 
 训练时用 `--data-path` 指定数据目录，仓库内的 `datasets/mrdd.yaml` 只是模板。
 
@@ -132,9 +149,11 @@ SCDown 抵掉了前序模块的参数增量，最终只比基线多 1.02%。
 ```bash
 python train_seg.py --tp-dir /root/autodl-tmp/TP-Dataset --epochs 40 --batch 8
 python train_seg.py --segformer nvidia/mit-b0 --batch 16   # 显存紧张时换 B0
+python train_seg.py --opt index_dir=seg --out runs/seg/b1_512_seg   # 段级划分（正式结果用这个）
 ```
 
 产物 `runs/seg/best.pth`、`best_metrics.json`。评价指标：mIoU、Dice、边界 F1、断条率。
+测试集评估与失败画像：`tools/analyze_seg.py --ckpt ... --tp-dir ... --index-dir seg`。
 
 ---
 

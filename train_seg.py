@@ -6,6 +6,10 @@ Settings live in `ultralytics/cfg/sidewalk/seg.yaml`; override any of them with 
     python train_seg.py
     python train_seg.py --opt tp_dir=/root/autodl-tmp/TP-Dataset --opt epochs=60
     python train_seg.py --opt segformer=nvidia/mit-b0 --opt batch=16 --opt size=512
+
+Patch 级难例采样（开题报告 3.3）：
+    python train_seg.py --opt crop=true --opt patch_sampler=false   # 对照：均匀裁剪
+    python train_seg.py --opt crop=true --opt patch_sampler=true    # 实验：难例采样
 """
 
 from __future__ import annotations
@@ -22,13 +26,36 @@ import yaml
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 
-from tests import test_cli
+from patch_sampler import CellIndex, PatchSampler
+
+# from tests import test_cli
 
 ROOT = Path(__file__).resolve().parent
 DEFAULT_CFG = ROOT / "ultralytics" / "cfg" / "sidewalk" / "seg.yaml"
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
 # test_cli
+
+def index_file(root: Path, cfg: dict, split: str) -> Path:
+    """划分文件路径：`<tp_dir>/<index_dir>/<split>.txt`。
+
+    index_dir 允许写 `Index`、`Index/seg` 或简称 `seg`（自动补 `Index/` 前缀），也接受绝对路径。
+    """
+    root = Path(root)
+    d = Path(str(cfg.get("index_dir", "Index")))
+    if d.is_absolute():
+        base = d
+    else:
+        cands = [root / d, root / "Index" / d]
+        base = next((c for c in cands if (c / f"{split}.txt").exists()), cands[0])
+    return base / f"{split}.txt"
+
+
+def index_tag(cfg: dict) -> str:
+    """把 index_dir 压成一个短标签，用于区分 cell 索引缓存（Index→base，Index/seg→seg）。"""
+    name = Path(str(cfg.get("index_dir", "Index"))).name
+    return "base" if name.lower() == "index" else name
+
 
 class TPDataset(Dataset):
     """TP-Dataset loader; Index/{split}.txt lines look like 'Part02/0416'."""
@@ -37,7 +64,7 @@ class TPDataset(Dataset):
         """Collect the split file list and augmentation settings."""
         self.root, self.size, self.augment = Path(root), size, augment
         self.flip, self.color, self.color_scale = cfg["aug_flip"], cfg["aug_color"], cfg["aug_color_scale"]
-        self.items = [l.strip() for l in (self.root / "Index" / f"{split}.txt").read_text().splitlines() if l.strip()]
+        self.items = [l.strip() for l in index_file(self.root, cfg, split).read_text().splitlines() if l.strip()]
 
     def __len__(self) -> int:
         """Number of samples."""
@@ -57,6 +84,66 @@ class TPDataset(Dataset):
                 x = np.clip(x * np.float32(np.random.uniform(1 - self.color_scale, 1 + self.color_scale)), 0, 1)
         x = ((x - MEAN) / STD).astype(np.float32)
         return torch.from_numpy(x.transpose(2, 0, 1).copy()), torch.from_numpy(y.copy())
+
+
+class TPCropDataset(Dataset):
+    """裁剪训练集：从一个被采样的 patch 出发，取包含它的 size×size 窗口。
+
+    与 `TPDataset` 的区别只在取样方式：先把短边缩到 `size`（与整图 resize 同尺度），
+    再按 cell 网格切成 patch，一个训练样本 = 以某个 patch 为中心的窗口，
+    这样 patch 级采样才真正改变"看到什么"，而不是退化成图像级重采样。
+    """
+
+    def __init__(self, root: Path, index: CellIndex, size: int, augment: bool, cfg: dict):
+        """绑定 cell 索引与增强参数。"""
+        self.root, self.size, self.augment = Path(root), size, augment
+        self.flip, self.color, self.color_scale = cfg["aug_flip"], cfg["aug_color"], cfg["aug_color_scale"]
+        self.index = index
+        self.items = index.items
+        self.patch = int(cfg["patch_size"])
+        self.k = size // self.patch
+        if self.k * self.patch != size:
+            raise SystemExit(f"size={size} 必须是 patch_size={self.patch} 的整数倍")
+        self.seed = int(cfg["seed"])
+        self.rng = np.random.default_rng(self.seed)
+        self.plan = np.arange(index.n_cells, dtype=np.int64)
+        self._worker_rng: dict[int, np.random.Generator] = {}
+
+    def set_plan(self, ids: np.ndarray) -> None:
+        """设置本轮要训练的 cell 序列（由采样器或均匀抽样给出）。"""
+        self.plan = np.asarray(ids, np.int64)
+        self._worker_rng = {}
+
+    def __len__(self) -> int:
+        """本轮样本数。"""
+        return len(self.plan)
+
+    def rng_for_worker(self) -> np.random.Generator:
+        """每个 DataLoader worker 用独立随机流，避免 4 个 worker 产生同一组抖动。"""
+        info = torch.utils.data.get_worker_info()
+        wid = 0 if info is None else int(info.id)
+        if wid not in self._worker_rng:
+            self._worker_rng[wid] = np.random.default_rng(self.seed * 1000 + wid)
+        return self._worker_rng[wid]
+
+    def __getitem__(self, i: int):
+        """取第 i 个 cell 所在的裁剪窗口。"""
+        cell = int(self.plan[i])
+        n_img, a, b, ids = self.index.crop_of(cell, self.k, self.rng_for_worker())
+        rel = self.items[n_img]
+        W, H = int(self.index.wh[n_img][0]), int(self.index.wh[n_img][1])
+        img = Image.open(self.root / "JPEGImages" / f"{rel}.jpg").convert("RGB").resize((W, H), Image.BILINEAR)
+        msk = Image.open(self.root / "GroundTruth" / f"{rel}.png").convert("L").resize((W, H), Image.NEAREST)
+        box = (a * self.patch, b * self.patch, a * self.patch + self.size, b * self.patch + self.size)
+        x = np.asarray(img.crop(box), np.float32) / 255.0
+        y = (np.asarray(msk.crop(box), np.uint8) > 127).astype(np.int64)
+        if self.augment:
+            if np.random.rand() < self.flip:
+                x, y = x[:, ::-1], y[:, ::-1]
+            if np.random.rand() < self.color:
+                x = np.clip(x * np.float32(np.random.uniform(1 - self.color_scale, 1 + self.color_scale)), 0, 1)
+        x = ((x - MEAN) / STD).astype(np.float32)
+        return torch.from_numpy(x.transpose(2, 0, 1).copy()), torch.from_numpy(y.copy()), torch.from_numpy(ids)
 
 
 class SegMeter:
@@ -105,6 +192,8 @@ class SegMeter:
             "mIoU": float(np.nanmean(iou)),
             "IoU_fg": float(iou[1]),
             "pixel_acc": float(tp.sum() / max(c.sum(), 1)),
+            "Precision": float(tp[1] / max(tp[1] + fp[1], 1e-9)),
+            "Recall": float(tp[1] / max(tp[1] + fn[1], 1e-9)),
             "Dice": float(self.di / max(self.du, 1e-9)),
             "BoundaryF1": float(2 * prec * rec / max(prec + rec, 1e-9)),
             "BreakRate": float(self.brk / max(self.n, 1)),
@@ -150,20 +239,44 @@ def main() -> None:
         cfg["segformer"], num_labels=int(cfg["num_classes"]), ignore_mismatched_sizes=True
     ).to(dev)
 
-    tr = DataLoader(TPDataset(root, "train", int(cfg["size"]), True, cfg), int(cfg["batch"]),
-                    shuffle=True, num_workers=int(cfg["workers"]), pin_memory=True, drop_last=True)
-    va = DataLoader(TPDataset(root, "val", int(cfg["size"]), False, cfg), int(cfg["val_batch"]),
-                    num_workers=int(cfg["workers"]))
-    print(f"train {len(tr.dataset)} / val {len(va.dataset)} | {cfg['segformer']} @ {cfg['size']}")
+    size, batch, workers, epochs = int(cfg["size"]), int(cfg["batch"]), int(cfg["workers"]), int(cfg["epochs"])
+    crop_mode = bool(cfg["crop"]) or bool(cfg["patch_sampler"])
+    sampler, index = None, None
+    if crop_mode:
+        items = [l.strip() for l in index_file(root, cfg, "train").read_text().splitlines() if l.strip()]
+        cache = ROOT / "runs" / "cache" / f"cells_{index_tag(cfg)}_train_{size}_{int(cfg['patch_size'])}.npz"
+        index = CellIndex(root, items, size, int(cfg["patch_size"]), cache)
+        tr = DataLoader(TPCropDataset(root, index, size, True, cfg), batch, shuffle=False,
+                        num_workers=workers, pin_memory=True, drop_last=True)
+        samples = max(int(cfg["samples_per_epoch"]) // batch * batch, batch)
+        tr.dataset.set_plan(np.arange(samples, dtype=np.int64))
+        steps = samples // batch
+        if bool(cfg["patch_sampler"]):
+            sampler = PatchSampler(index, float(cfg["alpha"]), float(cfg["beta_start"]), float(cfg["beta_end"]),
+                                   float(cfg["bg_patch_weight"]), float(cfg["patch_cap"]), int(cfg["seed"]))
+        print(f"cell 网格 {index.n_cells} 个 patch，每轮采样 {samples} 个")
+    else:
+        tr = DataLoader(TPDataset(root, "train", size, True, cfg), batch, shuffle=True,
+                        num_workers=workers, pin_memory=True, drop_last=True)
+        steps = len(tr)
+    va = DataLoader(TPDataset(root, "val", size, False, cfg), int(cfg["val_batch"]), num_workers=workers)
+    mode = "patch 难例采样" if sampler else ("裁剪(均匀)" if crop_mode else "整图 resize")
+    print(f"train {len(tr.dataset)} / val {len(va.dataset)} | {cfg['segformer']} @ {size} | {mode}")
 
     opt = build_optimizer(model, cfg)
-    total = max(len(tr) * int(cfg["epochs"]), 1)
+    total = max(steps * epochs, 1)
     sched = torch.optim.lr_scheduler.LambdaLR(opt, lambda s: (1 - s / total) ** float(cfg["poly_power"]))
     amp = bool(cfg["amp"]) and dev.type == "cuda"
     scaler = torch.cuda.amp.GradScaler(enabled=amp)
     best = -1.0
 
-    for ep in range(1, int(cfg["epochs"]) + 1):
+    for ep in range(1, epochs + 1):
+        if crop_mode:
+            if sampler is not None:
+                tr.dataset.set_plan(sampler.sample(steps * batch, ep, epochs))
+            else:
+                rng = np.random.default_rng(int(cfg["seed"]) + ep)
+                tr.dataset.set_plan(rng.choice(index.n_cells, steps * batch, replace=False))
         if int(cfg["freeze_epochs"]) and ep == int(cfg["freeze_epochs"]) + 1:
             for p in model.parameters():
                 p.requires_grad_(True)
@@ -174,11 +287,13 @@ def main() -> None:
 
         model.train()
         t0 = time.time()
-        for it, (x, y) in enumerate(tr):
-            x, y = x.to(dev, non_blocking=True), y.to(dev, non_blocking=True)
+        for it, batch_data in enumerate(tr):
+            x, y = batch_data[0].to(dev, non_blocking=True), batch_data[1].to(dev, non_blocking=True)
+            cid = batch_data[2] if len(batch_data) > 2 else None
             with torch.autocast("cuda", enabled=amp):
                 logits = F.interpolate(model(pixel_values=x).logits, size=y.shape[-2:], mode="bilinear", align_corners=False)
-                loss = float(cfg["ce_weight"]) * F.cross_entropy(logits, y) + float(cfg["dice_weight"]) * dice_loss(logits, y)
+                ce_map = F.cross_entropy(logits, y, reduction="none")
+                loss = float(cfg["ce_weight"]) * ce_map.mean() + float(cfg["dice_weight"]) * dice_loss(logits, y)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             if float(cfg["grad_clip"]) > 0:
@@ -187,8 +302,14 @@ def main() -> None:
             scaler.step(opt)
             scaler.update()
             sched.step()
+            if sampler is not None:
+                # 逐 cell 平均损失 → 更新难度 EMA（只做统计，不回传梯度）
+                k = tr.dataset.k
+                b_, h_, w_ = y.shape
+                cell_loss = ce_map.detach().float().reshape(b_, k, h_ // k, k, w_ // k).mean(dim=(2, 4)).reshape(b_, -1)
+                sampler.update(cid.numpy(), cell_loss.cpu().numpy())
             if it % int(cfg["log_every"]) == 0:
-                print(f"  ep{ep} it{it}/{len(tr)} loss {loss.item():.4f} lr {sched.get_last_lr()[0]:.2e}", flush=True)
+                print(f"  ep{ep} it{it}/{steps} loss {loss.item():.4f} lr {sched.get_last_lr()[0]:.2e}", flush=True)
 
         model.eval()
         meter = SegMeter()
@@ -199,6 +320,10 @@ def main() -> None:
                 meter.update(lg.float(), y)
         m = meter.compute()
         print(f"[ep{ep}] " + " ".join(f"{k}={v:.4f}" for k, v in m.items()) + f" | {time.time() - t0:.0f}s")
+        if sampler is not None:
+            st = sampler.history[-1]
+            print(f"  sampler β={st['beta']:.2f} 含盲道={st['sel_fg_ratio']:.2f} "
+                  f"权重增益={st['weight_gain']:.2f} 难例占比={st['hard_share']:.2f}", flush=True)
 
         if m["mIoU"] > best:
             best = m["mIoU"]
@@ -209,6 +334,8 @@ def main() -> None:
             torch.save(model.state_dict(), outdir / f"ep{ep}.pth")
 
     json.dump(cfg, open(outdir / "config.json", "w"), indent=1, ensure_ascii=False)
+    if sampler is not None:
+        sampler.save(outdir / "patch_sampler")
     print("完成，最佳 mIoU =", best)
 
 
